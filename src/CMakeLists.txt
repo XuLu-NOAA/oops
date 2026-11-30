@@ -158,10 +158,12 @@ list(
   oops/base/ModelBase.h
   oops/base/ModelSpaceCovarianceBase.h
   oops/base/MultiplicativeInflation.h
+  oops/base/NormBase.h
   oops/base/ObsAuxControls.h
   oops/base/ObsAuxCovariances.h
   oops/base/ObsAuxIncrements.h
   oops/base/ObsAuxPreconditioners.h
+  oops/base/ObsBufferDescriptor.h
   oops/base/ObsEnsemble.h
   oops/base/ObsErrors.h
   oops/base/Observations.h
@@ -172,8 +174,6 @@ list(
   oops/base/ObsLocalizations.h
   oops/base/ObsOperatorBase.h
   oops/base/ObsOperatorPert.h
-  oops/base/ObsSpaceBase.cc
-  oops/base/ObsSpaceBase.h
   oops/base/ObsSpaces.h
   oops/base/ObsVariables.cc
   oops/base/ObsVariables.h
@@ -202,6 +202,8 @@ list(
   oops/base/StructuredGridWriter.h
   oops/base/StructuredIncrementWriter.h
   oops/base/StructuredStateWriter.h
+  oops/base/TimeInterpolationAccumulator.cc
+  oops/base/TimeInterpolationAccumulator.h
   oops/base/TrajectorySaver.h
   oops/base/TrivialSamplingMethodSelector.h
   oops/base/variables_f.cc
@@ -272,6 +274,7 @@ list(
   oops/generic/IdentityModel.h
   oops/generic/instantiateLinearModelFactory.h
   oops/generic/instantiateModelFactory.h
+  oops/generic/instantiateNormFactory.h
   oops/generic/InterpolationCache.cc
   oops/generic/InterpolationCache.h
   oops/generic/LocalizationBase.h
@@ -279,6 +282,7 @@ list(
   oops/generic/MaskedVectorFieldSet.h
   oops/generic/MeshTriangulation.h
   oops/generic/MeshTriangulation.cc
+  oops/generic/NormScalar.h
   oops/generic/ProximitySearch.cc
   oops/generic/ProximitySearch.h
   oops/generic/PseudoLinearModelIncrement4D.h
@@ -311,6 +315,7 @@ list(
   oops/interface/ModelAuxIncrement.h
   oops/interface/Model.h
   oops/interface/ModelData.h
+  oops/interface/Norm.h
   oops/interface/ObsAuxControl.h
   oops/interface/ObsAuxCovariance.h
   oops/interface/ObsAuxIncrement.h
@@ -671,6 +676,7 @@ if(BUILD_TESTING)
     test/base/variables.F90
 
     test/interface/ErrorCovariance.h
+    test/interface/EnsembleCommunicators.h
     test/interface/FieldSet4D.h
     test/interface/Geometry.h
     test/interface/GeometryIterator.h
@@ -848,6 +854,11 @@ if(BUILD_TESTING)
                     SOURCES test/base/PostTimer.cc
                     ARGS    "test/testinput/empty.yaml"
                     LIBS    oops eckit)
+
+  ecbuild_add_test( TARGET  oops_base_getvalues_utils
+                    SOURCES test/base/GetValuesUtils.cc
+                    ARGS    "test/testinput/empty.yaml"
+                    LIBS    oops )
 
   if (NOT CMAKE_CXX_COMPILER_ID MATCHES "Intel" )
     ecbuild_add_test( TARGET  oops_util_signal_trap_fpe_div_by_zero

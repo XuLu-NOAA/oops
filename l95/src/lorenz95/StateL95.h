@@ -33,6 +33,9 @@
 
 namespace eckit {
   class Configuration;
+  namespace mpi {
+    class Comm;
+  }
 }
 
 namespace lorenz95 {
@@ -54,7 +57,6 @@ class StateL95 : public util::Printable,
   StateL95(const Resolution &, const oops::Variables &, const util::DateTime &);
   StateL95(const Resolution &, const eckit::Configuration &);
   StateL95(const Resolution &, const StateL95 &);
-  StateL95(const oops::Variables &, const StateL95 &);
   StateL95(const StateL95 &);
   virtual ~StateL95();
   StateL95 & operator=(const StateL95 &);
@@ -89,15 +91,20 @@ class StateL95 : public util::Printable,
 // For accumulator
   void zero();
   void accumul(const double &, const StateL95 &);
+  void removeFields(const oops::Variables &);
+  void addFields(const oops::Variables &);
+
+/// Sum in place across the ensemble communicator commEns
+  void allReduceInPlace(const eckit::mpi::Comm & commEns);
+  void transpose(const StateL95 & FCState, const eckit::mpi::Comm & global,
+     const int ensNum, const int transNum) {
+     throw eckit::NotImplemented("StateL95::transpose not implemented", Here());
+  }
 
 /// Serialize and deserialize
   size_t serialSize() const;
   void serialize(std::vector<double> &) const;
   void deserialize(const std::vector<double> &, size_t &);
-  void transpose(const StateL95 & FCState, const eckit::mpi::Comm & global,
-     const int ensNum, const int transNum) {
-     throw eckit::NotImplemented("StateL95::transpose not implemented", Here());
-  }
 
  private:
   void print(std::ostream &) const;

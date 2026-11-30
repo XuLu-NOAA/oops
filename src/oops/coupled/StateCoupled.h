@@ -38,7 +38,6 @@ class StateCoupled : public util::Printable {
   StateCoupled(const GeometryCoupled_ &, const Variables &, const util::DateTime &);
   StateCoupled(const GeometryCoupled_ &, const eckit::Configuration &);
   StateCoupled(const GeometryCoupled_ &, const StateCoupled &);
-  StateCoupled(const Variables &, const StateCoupled &);
   StateCoupled(const StateCoupled &);
   virtual ~StateCoupled();
   StateCoupled & operator=(const StateCoupled &);
@@ -72,6 +71,11 @@ class StateCoupled : public util::Printable {
   void zero();
   void accumul(const double & zz, const StateCoupled & other);
 
+  /// Remove or add fields in place (split between the components)
+  void removeFields(const Variables & vars);
+  void addFields(const Variables & vars);
+  void allReduceInPlace(const eckit::mpi::Comm & commEns);
+
   /// Serialize and deserialize
   size_t serialSize() const;
   void serialize(std::vector<double> & buf) const;
@@ -80,8 +84,8 @@ class StateCoupled : public util::Printable {
  private:
   void print(std::ostream &) const;
   std::shared_ptr<const GeometryCoupled_> geom_;
-  std::shared_ptr<State<MODEL1>> xx1_;
-  std::shared_ptr<State<MODEL2>> xx2_;
+  std::shared_ptr<State<MODEL1>> xx1_ = nullptr;
+  std::shared_ptr<State<MODEL2>> xx2_ = nullptr;
   bool parallel_;
   Variables vars_;  // Add 'updateVars' method when implementing coupled variable change
 };
@@ -92,7 +96,7 @@ template<typename MODEL1, typename MODEL2>
 StateCoupled<MODEL1, MODEL2>::StateCoupled(const GeometryCoupled_ & resol,
                                            const Variables & vars,
                                            const util::DateTime & time)
-  : geom_(new GeometryCoupled_(resol)), xx1_(), xx2_(), parallel_(resol.isParallel()) {
+  : geom_(new GeometryCoupled_(resol)), parallel_(resol.isParallel()) {
   Log::trace() << "StateCoupled::StateCoupled starting" << std::endl;
   std::vector<Variables> splitvars = splitVariables(vars, resol.variables());
   if (parallel_) {
@@ -158,15 +162,6 @@ StateCoupled<MODEL1, MODEL2>::StateCoupled(const GeometryCoupled_ & resol,
 // -----------------------------------------------------------------------------
 
 template<typename MODEL1, typename MODEL2>
-StateCoupled<MODEL1, MODEL2>::StateCoupled(const oops::Variables & vars, const StateCoupled & other)
-  : StateCoupled(other) {
-  throw eckit::NotImplemented("StateCoupled::StateCoupled(const oops::Variables &,"
-    " const StateCoupled &) not implemented", Here());
-}
-
-// -----------------------------------------------------------------------------
-
-template<typename MODEL1, typename MODEL2>
 StateCoupled<MODEL1, MODEL2>::StateCoupled(const StateCoupled & other)
   : geom_(other.geom_), xx1_(), xx2_(), parallel_(other.parallel_), vars_(other.vars_) {
   Log::trace() << "StateCoupled::StateCoupled starting copy" << std::endl;
@@ -183,6 +178,42 @@ StateCoupled<MODEL1, MODEL2>::~StateCoupled() {
   xx1_.reset();
   xx2_.reset();
   Log::trace() << "StateCoupled::~StateCoupled done" << std::endl;
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename MODEL1, typename MODEL2>
+void StateCoupled<MODEL1, MODEL2>::removeFields(const Variables & vars) {
+  Log::trace() << "StateCoupled::removeFields starting" << std::endl;
+  std::vector<Variables> splitvars = splitVariables(vars, geom_->variables());
+  vars_ = Variables();
+  if (xx1_) {
+    if (splitvars[0].size() > 0) xx1_->removeFields(splitvars[0]);
+    vars_ += xx1_->variables();
+  }
+  if (xx2_) {
+    if (splitvars[1].size() > 0) xx2_->removeFields(splitvars[1]);
+    vars_ += xx2_->variables();
+  }
+  Log::trace() << "StateCoupled::removeFields done" << std::endl;
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename MODEL1, typename MODEL2>
+void StateCoupled<MODEL1, MODEL2>::addFields(const Variables & vars) {
+  Log::trace() << "StateCoupled::addFields starting" << std::endl;
+  std::vector<Variables> splitvars = splitVariables(vars, geom_->variables());
+  vars_ = Variables();
+  if (xx1_) {
+    if (splitvars[0].size() > 0) xx1_->addFields(splitvars[0]);
+    vars_ += xx1_->variables();
+  }
+  if (xx2_) {
+    if (splitvars[1].size() > 0) xx2_->addFields(splitvars[1]);
+    vars_ += xx2_->variables();
+  }
+  Log::trace() << "StateCoupled::addFields done" << std::endl;
 }
 
 // -----------------------------------------------------------------------------
@@ -269,6 +300,14 @@ template<typename MODEL1, typename MODEL2>
 void StateCoupled<MODEL1, MODEL2>::accumul(const double & zz, const StateCoupled & other) {
   if (xx1_) xx1_->accumul(zz, *other.xx1_);
   if (xx2_) xx2_->accumul(zz, *other.xx2_);
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename MODEL1, typename MODEL2>
+void StateCoupled<MODEL1, MODEL2>::allReduceInPlace(const eckit::mpi::Comm & commEns) {
+  if (xx1_) xx1_->allReduceInPlace(commEns);
+  if (xx2_) xx2_->allReduceInPlace(commEns);
 }
 
 // -----------------------------------------------------------------------------
