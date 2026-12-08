@@ -174,6 +174,8 @@ list(
   oops/base/ObsLocalizations.h
   oops/base/ObsOperatorBase.h
   oops/base/ObsOperatorPert.h
+  oops/base/ObsRedistributor.cc
+  oops/base/ObsRedistributor.h
   oops/base/ObsSpaces.h
   oops/base/ObsVariables.cc
   oops/base/ObsVariables.h
@@ -676,7 +678,7 @@ if(BUILD_TESTING)
     test/base/variables.F90
 
     test/interface/ErrorCovariance.h
-    test/interface/EnsembleCommunicators.h
+    test/interface/EnsembleInterfaces.h
     test/interface/FieldSet4D.h
     test/interface/Geometry.h
     test/interface/GeometryIterator.h
@@ -971,6 +973,7 @@ if(BUILD_TESTING)
 
   ecbuild_add_test( TARGET  oops_generic_diffusion
                     SOURCES test/generic/diffusion.cc
+                    MPI     2
                     LIBS    oops eckit )
 
   ecbuild_add_test( TARGET  oops_coupled_splitvariables
