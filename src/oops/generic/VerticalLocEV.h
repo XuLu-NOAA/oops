@@ -110,8 +110,22 @@ template<typename MODEL>
     vertLocToll_(conf.getDouble("fraction of retained variance", 1.0)),
     vertLocDist_(conf.getDouble("lengthscale")), locUnits_(conf.getString("lengthscale units")),
     readEVs_(conf.getBool("read eigen vectors", false)),
-    levelFor2D_(conf.getString("level for 2d variables", ""))
+    levelFor2D_(conf.getString("level for 2d variables",
+                              x.geometry().levelsAreTopDown() ? "last" : "first"))
 {
+    // Single-level variables are assumed to be surface variables by default.
+    const std::string expectedLevel = x.geometry().levelsAreTopDown() ? "last" : "first";
+    if (levelFor2D_ != "first" && levelFor2D_ != "last") {
+      ABORT("VerticalLocEV: set 'level for 2d variables' to 'first' or 'last'");
+    }
+    if (levelFor2D_ != expectedLevel) {
+      oops::Log::warning() << "VerticalLocEV: configured level for 2d variables ("
+                          << levelFor2D_ << ") differs from the detected surface level ("
+                          << expectedLevel << ")" << std::endl;
+    }
+    oops::Log::info() << "VerticalLocEV: level for 2d variables: "
+                     << levelFor2D_ << std::endl;
+
     // read vertical localization configuration
 
     if (readEVs_) {
