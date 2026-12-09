@@ -17,6 +17,7 @@
 #include <boost/make_unique.hpp>
 
 #include "eckit/config/Configuration.h"
+#include "eckit/exception/Exceptions.h"
 
 #include "oops/base/Geometry.h"
 #include "oops/base/Increment4D.h"
@@ -56,11 +57,6 @@ class VerticalLocEV: private util::ObjectCounter<VerticalLocEV<MODEL>> {
 // modulate an increment
   void modulateIncrement(const Increment4D_ &, IncrementSet_ &) const;
 
-// modulate an increment with a single eigenmode \p ieig (overwrites incrOut).
-// Allows callers to process one modulated member at a time instead of
-// holding all neig modulated increments in memory at once.
-  void modulateIncrement(const Increment4D_ &, const size_t ieig, Increment4D_ &) const;
-
 // modulate an incrementEnsemble at a {gridPoint, timeSlice}
   Eigen::MatrixXd modulateIncrement(const IncrementSet_ &,
                                     const GeometryIterator_ &, size_t) const;
@@ -80,7 +76,7 @@ class VerticalLocEV: private util::ObjectCounter<VerticalLocEV<MODEL>> {
   size_t truncateEvecs();
 
 // replicate eigen vectors for increment vars
-  std::vector<double> replicateEigenVector(size_t) const;
+  std::vector<double> replicateEigenVector(size_t, const LocalIncrement &) const;
 
 // populate 3D increment array of eigen vectors
   void populateIncrementEnsembleWithEVs();
@@ -104,6 +100,7 @@ class VerticalLocEV: private util::ObjectCounter<VerticalLocEV<MODEL>> {
   double vertLocDist_;
   std::string locUnits_;
   bool readEVs_;
+  std::string levelFor2D_;
 };
 // -----------------------------------------------------------------------------
 template<typename MODEL>
@@ -112,7 +109,8 @@ template<typename MODEL>
   : sqrtVertLoc_(), incvars_(incvars),
     vertLocToll_(conf.getDouble("fraction of retained variance", 1.0)),
     vertLocDist_(conf.getDouble("lengthscale")), locUnits_(conf.getString("lengthscale units")),
-    readEVs_(conf.getBool("read eigen vectors", false))
+    readEVs_(conf.getBool("read eigen vectors", false)),
+    levelFor2D_(conf.getString("level for 2d variables", ""))
 {
     // read vertical localization configuration
 
@@ -146,10 +144,16 @@ template<typename MODEL>
   void VerticalLocEV<MODEL>::populateIncrementEnsembleWithEVs() {
     const Geometry_ & geom = (*sqrtVertLoc_)[0].geometry();
     for (size_t ieig=0; ieig < neig_; ++ieig) {
-      std::vector<double> EvecRepl = replicateEigenVector(ieig);
+      std::vector<double> EvecRepl;
+      std::vector<int> lastVarLens;
       (*sqrtVertLoc_)[ieig].ones();
       for (GeometryIterator_ gpi = geom.begin(); gpi != geom.end(); ++gpi) {
         oops::LocalIncrement gp = (*sqrtVertLoc_)[ieig].getLocal(gpi);
+        // Reuse the replicated eigenvector for an unchanged local layout.
+        if (EvecRepl.empty() || lastVarLens != gp.getVarLens()) {
+          EvecRepl = replicateEigenVector(ieig, gp);
+          lastVarLens = gp.getVarLens();
+        }
         gp *= EvecRepl;
         (*sqrtVertLoc_)[ieig].setLocal(gp, gpi);
       }
@@ -294,12 +298,7 @@ void VerticalLocEV<MODEL>::modulateIncrement(const Increment4D_ & incr,
   // modulate an increment incr using Eivec_
   // returns incrsOut
 
-  // create temporary vector that would be used to store the full
-  // eigen vector of the correlation matrix
-  // at this point Evecs_ stores eigen vector.size()=nLevs
-  // we need nLevs*nVars
-  // TODO(Issue #812) catch a special case where some variables in the gp are not 3D
-  // consider doing it once instead of replicating this for each gp (Issue #813)
+  // Replicate the eigenvector according to the local increment layout.
 
   for (size_t ieig=0; ieig < neig_; ++ieig) {
     // modulate an increment
@@ -308,37 +307,18 @@ void VerticalLocEV<MODEL>::modulateIncrement(const Increment4D_ & incr,
         incrsOut(itime, ieig) = (*sqrtVertLoc_)[ieig];
         incrsOut(itime, ieig).schur_product_with(incr[itime]);
       } else {
-        std::vector<double> EvecRepl = replicateEigenVector(ieig);
+        std::vector<double> EvecRepl;
+        std::vector<int> lastVarLens;
         const Geometry_ & geom = incr[itime].geometry();
         for (GeometryIterator_ gpi = geom.begin(); gpi != geom.end(); ++gpi) {
           oops::LocalIncrement gp = incr[itime].getLocal(gpi);
+          if (EvecRepl.empty() || lastVarLens != gp.getVarLens()) {
+            EvecRepl = replicateEigenVector(ieig, gp);
+            lastVarLens = gp.getVarLens();
+          }
           gp *= EvecRepl;
           incrsOut(itime, ieig).setLocal(gp, gpi);
         }
-      }
-    }
-  }
-}
-
-// -----------------------------------------------------------------------------
-template<typename MODEL>
-void VerticalLocEV<MODEL>::modulateIncrement(const Increment4D_ & incr,
-                                             const size_t ieig,
-                                             Increment4D_ & incrOut) const {
-  // modulate an increment incr with eigenmode ieig only; same arithmetic as
-  // the all-eigenmode overload above, but the caller can process modulated
-  // members one at a time instead of storing all neig of them.
-  for (size_t itime=0; itime < incr.size(); ++itime) {
-    if (EVsStoredAs3D_) {  // if EVs stored as 3D use oops operation for schur_product
-      incrOut[itime] = (*sqrtVertLoc_)[ieig];
-      incrOut[itime].schur_product_with(incr[itime]);
-    } else {
-      std::vector<double> EvecRepl = replicateEigenVector(ieig);
-      const Geometry_ & geom = incr[itime].geometry();
-      for (GeometryIterator_ gpi = geom.begin(); gpi != geom.end(); ++gpi) {
-        oops::LocalIncrement gp = incr[itime].getLocal(gpi);
-        gp *= EvecRepl;
-        incrOut[itime].setLocal(gp, gpi);
       }
     }
   }
@@ -352,31 +332,36 @@ Eigen::MatrixXd VerticalLocEV<MODEL>::modulateIncrement(
                                   size_t itime) const {
     // modulate an increment at grid point
 
-    size_t nv = 0;
-    std::vector<double> EvecRepl;
-    if (EVsStoredAs3D_) {
-        nv = (*sqrtVertLoc_)[0].getLocal(gi).getVals().size();
-    } else {
-        EvecRepl = replicateEigenVector(0);
-        nv = EvecRepl.size();
-    }
-    size_t nens = incrs.ens_size();
+    const size_t nens = incrs.ens_size();
+    ASSERT(nens > 0);
+    const auto gp0 = incrs(itime, 0).getLocal(gi);
+    const size_t nv = gp0.getVals().size();
 
     Eigen::MatrixXd Z(nv, neig_*nens);
-    std::vector<double> etmp2(nv);
+    std::vector<std::vector<double>> eigenVectors(neig_);
+    for (size_t ieig=0; ieig < neig_; ++ieig) {
+        if (EVsStoredAs3D_) {
+            const auto ev = (*sqrtVertLoc_)[ieig].getLocal(gi);
+            ASSERT(ev.getVars() == gp0.getVars());
+            ASSERT(ev.getVarLens() == gp0.getVarLens());
+            eigenVectors[ieig] = ev.getVals();
+        } else {
+            eigenVectors[ieig] = replicateEigenVector(ieig, gp0);
+        }
+        ASSERT(eigenVectors[ieig].size() == nv);
+    }
 
     size_t ii = 0;
     for (size_t iens=0; iens < nens; ++iens) {
-        etmp2 =  incrs(itime, iens).getLocal(gi).getVals();
+        const auto gp = incrs(itime, iens).getLocal(gi);
+        ASSERT(gp.getVars() == gp0.getVars());
+        ASSERT(gp.getVarLens() == gp0.getVarLens());
+        const auto & etmp2 = gp.getVals();
+        ASSERT(etmp2.size() == nv);
         for (size_t ieig=0; ieig < neig_; ++ieig) {
-            if (EVsStoredAs3D_) {
-                EvecRepl = (*sqrtVertLoc_)[ieig].getLocal(gi).getVals();
-            } else {
-                EvecRepl = replicateEigenVector(ieig);
-            }
             // modulate and assign
             for (size_t iv=0; iv < nv; ++iv) {
-                Z(iv, ii) = EvecRepl[iv]*etmp2[iv];
+                Z(iv, ii) = eigenVectors[ieig][iv]*etmp2[iv];
             }
             ++ii;
         }
@@ -386,17 +371,34 @@ Eigen::MatrixXd VerticalLocEV<MODEL>::modulateIncrement(
 
 // -----------------------------------------------------------------------------
 template<typename MODEL>
-std::vector<double> VerticalLocEV<MODEL>::replicateEigenVector(size_t ieig) const {
-  // populate eigen vector for all variables nLevs*nVars
-  std::vector<double> etmp(Evecs_.rows()*incvars_.size());
+std::vector<double> VerticalLocEV<MODEL>::replicateEigenVector(
+    size_t ieig, const LocalIncrement & gp) const {
+  // Match the actual packed variable dimensions and ordering.
+  const auto & varlens = gp.getVarLens();
+  const size_t nlevs = Evecs_.rows();
+  ASSERT(nlevs > 0);
+  ASSERT(ieig < static_cast<size_t>(Evecs_.cols()));
+  ASSERT(varlens.size() == gp.getVars().size());
 
-  size_t ii = 0;
-  for (unsigned ivar=0; ivar < incvars_.size(); ++ivar) {
-    for (unsigned ilev=0; ilev < Evecs_.rows(); ++ilev) {
-      etmp[ii] = Evecs_(ilev, ieig);
-      ii += 1;
+  std::vector<double> etmp;
+  etmp.reserve(gp.getVals().size());
+  for (const int nlev : varlens) {
+    if (nlev > 0 && static_cast<size_t>(nlev) == nlevs) {
+      for (size_t ilev=0; ilev < nlevs; ++ilev) {
+        etmp.push_back(Evecs_(ilev, ieig));
+      }
+    } else if (nlev == 1) {
+      // Single-level variables are associated with the configured end of the column.
+      if (levelFor2D_ != "first" && levelFor2D_ != "last") {
+        ABORT("VerticalLocEV: set 'level for 2d variables' to 'first' or 'last'");
+      }
+      const size_t ilev = (levelFor2D_ == "first") ? 0 : nlevs - 1;
+      etmp.push_back(Evecs_(ilev, ieig));
+    } else {
+      ABORT("VerticalLocEV: unsupported vertical dimension");
     }
   }
+  ASSERT(etmp.size() == gp.getVals().size());
   return etmp;
 }
 
